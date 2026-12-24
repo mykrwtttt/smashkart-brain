@@ -1,0 +1,221 @@
+name: SmashKart island evolution
+
+# Island model (da, 2026-12-24): ONE workflow run, 20 runners in parallel,
+# each runner = one ISLAND with its own resources AND its own bot style
+# (kills-heavy / survival / clean-movement / fire-heavy / loot-hunter,
+# cycling; different fitness emphasis, mutation rate, starting bias and
+# seed base). Islands must not all produce same-level clone bots.
+#
+#   stage1 islands (8 gens) -> migration job -> stage2 islands (12 gens)
+#     -> final tournament
+#
+# Migration: islands cannot talk live mid-job on GitHub Actions (runners
+# are isolated; there is no shared memory or message bus). The honest
+# feasible connection is between generation BLOCKS via artifacts: the
+# migration job evaluates every island's top-3 elites on fresh seeds,
+# picks a DIVERSE top set (fitness + genome distance), and stage-2
+# islands receive those genomes as migrants. A migrant must survive the
+# host island's style to breed, so islands push each other up instead of
+# converging. Final tournament also keeps a diverse champion set, and
+# sim/champion.json (committed back) seeds each island of the NEXT run
+# from a different champion.
+#
+# Watch it LIVE (da): https://mykrwtttt.github.io/smashkart-brain/
+# Near-live pod dashboard (docs/index.html on GitHub Pages): each shard
+# publishes live/shard-N.json to the orphan live-data branch every
+# ~20-60s (own file via Contents API, no collisions); the page polls
+# raw files every 15s and draws what each pod's best bot sees + does.
+# Not per-second video — runners cannot stream — but real perception
+# data (wall sectors, loot/enemy markers, mode, keys) per pod.
+#
+# Simulator training only. No gameplay videos/frames, no secrets, no
+# network play. Free-tier: public repos unlimited standard-runner
+# minutes; private Free = 2,000 min/month. One full run here is roughly
+# 20 islands x ~35 runner-min + migration/final ~ 750 runner-minutes,
+# wall time ~50-60 min. Concurrency: GitHub Free allows up to 20
+# concurrent jobs, which is why the matrix tops out at 20 islands.
+
+on:
+  workflow_dispatch:
+    inputs:
+      pop:
+        description: "Population per island"
+        default: "16"
+      gens_stage1:
+        description: "Generations before migration"
+        default: "8"
+      gens_stage2:
+        description: "Generations after migration"
+        default: "12"
+      matches:
+        description: "Matches per candidate"
+        default: "10"
+      seconds:
+        description: "Match seconds"
+        default: "90"
+  schedule:
+    # Optional nightly generation (UTC). Delete to run manually only.
+    - cron: "30 19 * * *"
+
+permissions:
+  contents: write   # champion job commits sim/champion.json back
+
+jobs:
+  live-setup:
+    name: "live dashboard branch"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: "Ensure live-data branch for pod dashboard"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash sim/ensure-live-branch.sh
+
+  stage1:
+    name: "stage1 island ${{ matrix.island }}"
+    needs: live-setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        island: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: "Evolve island ${{ matrix.island }} (own style, own seeds)"
+        # sim/champion.json holds last run's diverse champions; shard.cjs
+        # seeds each island from a different one (anti-clone).
+        env:
+          SMASH_LIVE: "1"
+          SMASH_LIVE_STAGE: stage1
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p out
+          SEED=$(( 5000000 + ${{ matrix.island }} * 100000 + ${{ github.run_number }} * 1000003 ))
+          node sim/shard.cjs ${{ matrix.island }} $SEED \
+            ${{ inputs.pop || 16 }} ${{ inputs.gens_stage1 || 8 }} \
+            ${{ inputs.matches || 10 }} ${{ inputs.seconds || 90 }} \
+            4 out/stage1-${{ matrix.island }}.json sim/champion.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage1-${{ matrix.island }}
+          path: out/stage1-${{ matrix.island }}.json
+          retention-days: 7
+
+  migration:
+    name: "migration (diverse elites travel)"
+    needs: stage1
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: stage1-*
+          path: stage1
+          merge-multiple: true
+      - name: "Pick diverse migrants on fresh seeds"
+        run: |
+          SEED=$(( 7000000 + ${{ github.run_number }} * 1000003 ))
+          node sim/champion.cjs stage1 $SEED 24 90 migration.json --migrate
+          cat migration.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: migration
+          path: |
+            migration.json
+            migration.md
+          retention-days: 7
+
+  stage2:
+    name: "stage2 island ${{ matrix.island }} (+migrants)"
+    needs: migration
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        island: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/download-artifact@v4
+        with:
+          name: migration
+          path: migration
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage1-${{ matrix.island }}
+          path: own
+      - name: "Evolve island ${{ matrix.island }} with migrants"
+        # Own stage-1 best reseeds the island; migrants from other
+        # islands join the population and must earn their place under
+        # this island's style. Fresh seed base, never repeats stage 1.
+        env:
+          SMASH_LIVE: "1"
+          SMASH_LIVE_STAGE: stage2
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p out
+          SEED=$(( 6000000 + ${{ matrix.island }} * 100000 + ${{ github.run_number }} * 1000003 ))
+          node sim/shard.cjs ${{ matrix.island }} $SEED \
+            ${{ inputs.pop || 16 }} ${{ inputs.gens_stage2 || 12 }} \
+            ${{ inputs.matches || 10 }} ${{ inputs.seconds || 90 }} \
+            4 out/stage2-${{ matrix.island }}.json \
+            own/stage1-${{ matrix.island }}.json auto migration/migration.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage2-${{ matrix.island }}
+          path: out/stage2-${{ matrix.island }}.json
+          retention-days: 14
+
+  champion:
+    name: "final tournament (diverse champions)"
+    needs: stage2
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: stage2-*
+          path: stage2
+          merge-multiple: true
+      - name: "Tournament on fresh seeds"
+        run: |
+          SEED=$(( 9000000 + ${{ github.run_number }} * 1000003 ))
+          node sim/champion.cjs stage2 $SEED 96 90 champion.json
+          cat champion.md >> "$GITHUB_STEP_SUMMARY"
+      - name: "Record spectator replay (simple drawn preview)"
+        run: |
+          node sim/replay.cjs --genome champion.json --pick-best 4 \
+            --out-html smashkart-replay.html --out-json smashkart-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: champion-report
+          path: |
+            champion.json
+            champion.md
+            smashkart-replay.html
+            smashkart-replay.json
+          retention-days: 30
+      - name: "Commit diverse champions as next run's seeds"
+        run: |
+          cp champion.json sim/champion.json
+          git config user.name "smashkart-training"
+          git config user.email "actions@github.com"
+          git add sim/champion.json
+          git diff --cached --quiet || git commit -m "diverse champions from run ${{ github.run_number }}"
+          git push
