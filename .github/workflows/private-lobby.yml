@@ -1,0 +1,117 @@
+name: Private lobby bots
+
+# Da's idea (2026-12-24): Actions bots join ONE private Smash Karts room
+# (da's own room, max time), each runner = one bot with its own genome,
+# they fight each other + da, selector breeds the next generation.
+#
+# PRIVATE ROOM ONLY. The runner script and the extension both refuse any
+# URL without a ?room= code — public lobbies can never be auto-joined.
+# Da creates the private room, pastes the link here, keeps the room open
+# and starts the match as host.
+#
+# Honest risks: WebGL on a runner is swiftshader (software, low FPS);
+# the game may treat headless/guest clients differently; every runner is
+# a full game client; host must start + keep the room alive. Screenshots
+# per bot are uploaded so failures are debuggable, not silent.
+
+on:
+  workflow_dispatch:
+    inputs:
+      room_url:
+        description: "Private room link (https://smashkarts.io/link/?...&room=CODE&...)"
+        required: true
+      minutes:
+        description: "Minutes bots stay in the room (max 30)"
+        default: "10"
+      bots:
+        description: "How many bots (1-8, room cap is 8 incl. host)"
+        default: "4"
+      generation:
+        description: "Generation number (genomes from lobby/gen<G> if committed, else default)"
+        default: "0"
+
+permissions:
+  contents: read
+
+jobs:
+  # Matrix size comes from the bots input: build [1..bots] dynamically.
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        run: |
+          BOTS="${{ inputs.bots }}"
+          case "$BOTS" in ''|*[!0-9]*) BOTS=4;; esac
+          if [ "$BOTS" -lt 1 ]; then BOTS=1; fi
+          if [ "$BOTS" -gt 8 ]; then BOTS=8; fi
+          echo "matrix=$(seq 1 "$BOTS" | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+          echo "bots: $BOTS"
+
+  bot:
+    name: "bot ${{ matrix.bot }} in private room"
+    needs: setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        bot: ${{ fromJSON(needs.setup.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install puppeteer-core + xvfb
+        run: |
+          npm install --no-save puppeteer-core@23
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb > /dev/null
+          google-chrome --version || chromium-browser --version || true
+      - name: Join private room and play
+        env:
+          ROOM_URL: ${{ inputs.room_url }}
+          BOT_N: ${{ matrix.bot }}
+          MINUTES: ${{ inputs.minutes }}
+          GENOME_FILE: lobby/gen${{ inputs.generation }}/bot-${{ matrix.bot }}.json
+          OUT_DIR: lobby-results
+        run: xvfb-run -a -s "-screen 0 1280x800x24" node sim/private-lobby-bot.cjs
+      - name: Upload bot result + screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bot-${{ matrix.bot }}-result
+          path: lobby-results/
+          if-no-files-found: warn
+
+  select:
+    name: "rank bots, breed next generation"
+    needs: bot
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bot-*-result
+          path: lobby-results
+          merge-multiple: true
+      - name: Select next generation
+        run: |
+          ls -la lobby-results/ || true
+          node sim/select-generation.cjs lobby-results \
+            --out "lobby/gen$(( ${{ inputs.generation }} + 1 ))" \
+            --pop "${{ inputs.bots }}" || echo "selector failed — see results above"
+          cat lobby/gen$(( ${{ inputs.generation }} + 1 ))/report.md 2>/dev/null || true
+      - name: Upload next-generation genomes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: next-generation-genomes
+          path: lobby/
+          if-no-files-found: warn
