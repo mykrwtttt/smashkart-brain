@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmashKart live pods</title>
+<style>
+  :root{color-scheme:dark}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0d1020;color:#eef0ff}
+  header{position:sticky;top:0;background:rgba(13,16,32,.92);backdrop-filter:blur(6px);padding:12px 16px;border-bottom:1px solid #262b4d;z-index:2}
+  h1{font-size:19px;margin:0}
+  .sub{color:#9aa3d0;font-size:13px;margin-top:3px}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#555;margin-right:6px}
+  .dot.on{background:#35e08a;box-shadow:0 0 8px #35e08a}
+  #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(272px,1fr));gap:12px;padding:14px}
+  .card{background:#161a33;border:1px solid #262b4d;border-radius:14px;padding:10px;overflow:hidden;cursor:pointer}
+  .card:hover{border-color:#4a55a8}
+  .card:focus-visible{outline:2px solid #ffd166;outline-offset:2px}
+  #detail{position:fixed;inset:0;background:rgba(5,7,18,.88);z-index:10;display:none;overflow:auto;padding:14px}
+  #detail.open{display:block}
+  .detail-card{max-width:980px;margin:0 auto;background:#161a33;border:1px solid #333a6b;border-radius:18px;padding:16px}
+  .detail-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+  .detail-top h2{margin:0;font-size:24px}
+  #back{background:#ffd166;color:#191200;border:0;border-radius:10px;padding:9px 14px;font-weight:800;cursor:pointer;font-size:14px}
+  #detail canvas{margin-top:12px}
+  .detail-stats{grid-template-columns:repeat(auto-fit,minmax(105px,1fr))}
+  .detail-stats b{font-size:19px}
+  .hint{color:#8b93c4;font-size:12px;margin-top:8px}
+  .card.stale{opacity:.45}
+  .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+  .pod{font-weight:700}
+  .style{color:#ffd166;font-size:12px;font-weight:600}
+  .meta{color:#9aa3d0;font-size:12px;margin:3px 0 8px}
+  canvas{width:100%;height:auto;display:block;border-radius:9px;background:#1b2145}
+  .row{display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:8px}
+  .mode{font-weight:700;text-transform:uppercase;font-size:12px;letter-spacing:.04em}
+  .mode.hunt,.mode.fire{color:#ff6b81}.mode.loot{color:#ffd166}.mode.flee,.mode.avoid{color:#6bcbff}
+  .keys{display:flex;gap:4px}
+  .key{min-width:26px;text-align:center;padding:3px 5px;border:1px solid #333a6b;border-radius:6px;font-size:11px;color:#8b93c4;background:#10142c}
+  .key.on{background:#ffd166;color:#191200;border-color:#ffd166;font-weight:800}
+  .key.wide{min-width:44px}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:9px;text-align:center}
+  .stats div{background:#10142c;border-radius:8px;padding:5px 2px}
+  .stats b{display:block;font-size:14px}
+  .stats span{font-size:10px;color:#8b93c4;text-transform:uppercase}
+  .bar{height:6px;background:#10142c;border-radius:99px;margin-top:9px;overflow:hidden}
+  .bar i{display:block;height:100%;background:linear-gradient(90deg,#6bcbff,#35e08a);border-radius:99px;transition:width .5s}
+  .ago{color:#8b93c4;font-size:11px;margin-top:6px}
+  footer{padding:0 16px 20px;color:#8b93c4;font-size:12px;line-height:1.5}
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="dot" id="livedot"></span>SmashKart live pods</h1>
+  <div class="sub" id="status">connecting… har pod = ek runner/island, jo bot dekh raha hai wahi screen-view me dikh raha hai</div>
+</header>
+<main id="grid"></main>
+<div id="detail" role="dialog" aria-modal="true" aria-labelledby="d-title">
+  <div class="detail-card">
+    <div class="detail-top">
+      <h2 id="d-title">pod —</h2>
+      <span class="style" id="d-style"></span>
+      <button id="back" type="button">← saare pods</button>
+    </div>
+    <div class="meta" id="d-meta">waiting…</div>
+    <canvas id="d-canvas" width="960" height="600"></canvas>
+    <div class="row"><span class="mode" id="d-mode">—</span><span class="keys" id="d-keys"></span></div>
+    <div class="stats detail-stats" id="d-stats"></div>
+    <div class="bar"><i id="d-bar" style="width:0%"></i></div>
+    <div class="ago" id="d-ago"></div>
+    <div class="hint">ye view khula rakho — har 15s me khud update hoga, band krne ke liye ← saare pods ya Esc</div>
+  </div>
+</div>
+<footer>
+  Near-live hai, video nahi: har runner apna data ~20-60 second me ek baar bhejta hai,
+  ye page har 15 second me fresh data leta hai. Canvas bot ki aankh hai — upar door, neeche paas;
+  purple = deewar, laal = enemy, peela box = loot, neeche beech me tumhara bot.
+  Run na chal raha ho to pods purane/stale dikhenge. Kisi pod pe click kro to bada live view khulega.
+</footer>
+<script>
+'use strict';
+const SAMPLE = /*__SAMPLE__*/null;
+const RAW = 'https://raw.githubusercontent.com/mykrwtttt/smashkart-brain/live-data/live/';
+const PODS = 20;
+const grid = document.getElementById('grid');
+const statusEl = document.getElementById('status');
+const liveDot = document.getElementById('livedot');
+const cards = [];
+for (let i = 0; i < PODS; i++) {
+  const el = document.createElement('section');
+  el.className = 'card stale';
+  el.tabIndex = 0;
+  el.title = 'pod ' + i + ' bada dekho';
+  el.setAttribute('role', 'button');
+  el.innerHTML =
+    '<div class="top"><span class="pod">pod ' + i + '</span><span class="style">—</span></div>' +
+    '<div class="meta">waiting for runner…</div>' +
+    '<canvas width="320" height="200"></canvas>' +
+    '<div class="row"><span class="mode">—</span><span class="keys">' +
+    ['W','A','S','D','Space','Shift'].map(k =>
+      '<span class="key' + (k.length > 1 ? ' wide' : '') + '" data-k="' + k + '">' + (k === 'Space' ? 'FIRE' : k === 'Shift' ? 'DRIFT' : k) + '</span>').join('') +
+    '</span></div>' +
+    '<div class="stats">' +
+    ['kills','hits','wall','fitness'].map(s => '<div><b data-s="' + s + '">–</b><span>' + s + '</span></div>').join('') +
+    '</div><div class="bar"><i style="width:0%"></i></div><div class="ago"></div>';
+  grid.appendChild(el);
+  cards.push({ el, ctx: el.querySelector('canvas').getContext('2d'), data: null });
+}
+function drawView(c, W, H, d) {
+  c.clearRect(0, 0, W, H);
+  const g = c.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#232a5e'); g.addColorStop(1, '#141a3d');
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  const bot = (d && d.bot) || {};
+  const ws = bot.wallSectors || {};
+  // Wall sectors: far row on top, near row below, L/C/R columns.
+  const cells = [['farL',0,0],['farC',1,0],['farR',2,0],['nearL',0,1],['nearC',1,1],['nearR',2,1]];
+  for (const [name, cx, cy] of cells) {
+    const v = Math.max(0, Math.min(1, ws[name] || 0));
+    if (v > 0.03) {
+      c.fillStyle = 'rgba(155,89,255,' + (0.15 + v * 0.75).toFixed(2) + ')';
+      c.fillRect(cx * W / 3 + 3, cy * H * 0.42 + 3, W / 3 - 6, H * 0.42 - 6);
+    }
+  }
+  c.strokeStyle = 'rgba(255,255,255,.08)';
+  c.beginPath(); c.moveTo(W/3,0); c.lineTo(W/3,H); c.moveTo(2*W/3,0); c.lineTo(2*W/3,H);
+  c.moveTo(0,H*0.42); c.lineTo(W,H*0.42); c.stroke();
+  const marker = (m, color, box) => {
+    if (!m) return;
+    const x = m.x * W, y = Math.max(8, Math.min(H - 26, m.y * H));
+    const r = Math.max(5, Math.min(17, 260 * (m.size || 0.004))) * (W / 320);
+    c.fillStyle = color;
+    if (box) { c.fillRect(x - r, y - r, r * 2, r * 2); c.fillStyle = '#e33'; c.font = 'bold ' + r + 'px sans-serif'; c.textAlign = 'center'; c.fillText('?', x, y + r * 0.4); }
+    else { c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 1.5; c.stroke(); }
+  };
+  (bot.loots && bot.loots.length ? bot.loots : [bot.loot]).forEach(m => marker(m, '#ffd166', true));
+  (bot.enemies && bot.enemies.length ? bot.enemies : [bot.enemy]).forEach(m => marker(m, '#ff4757', false));
+  // Own kart, bottom centre, pointing up (screen view).
+  c.fillStyle = '#35e08a';
+  const ks = W / 320;
+  c.beginPath(); c.moveTo(W/2, H - 34 * ks); c.lineTo(W/2 - 13 * ks, H - 8 * ks); c.lineTo(W/2 + 13 * ks, H - 8 * ks); c.closePath(); c.fill();
+  c.fillStyle = '#fff'; c.font = Math.round(11 * W / 320) + 'px sans-serif'; c.textAlign = 'left';
+  if (bot.health != null) c.fillText('♥'.repeat(Math.max(0, bot.health)) + (bot.weapon ? '  🔫×' + bot.weapon : ''), 8, H - 8 * ks);
+}
+function draw(card, d) { drawView(card.ctx, 320, 200, d); }
+function agoText(iso) {
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  return s < 90 ? s + 's ago' : Math.round(s / 60) + 'm ago';
+}
+function render(i, d, demo) {
+  const card = cards[i];
+  if (!d) { draw(card, null); return; }
+  card.data = d;
+  const stale = !demo && Date.now() - Date.parse(d.updatedAt) > 180000;
+  card.el.classList.toggle('stale', stale);
+  card.el.querySelector('.style').textContent = d.style || '';
+  card.el.querySelector('.meta').textContent =
+    (d.stage || '') + ' · gen ' + d.gen + '/' + d.gens + ' · pop ' + d.pop +
+    (d.progress ? ' · ' + d.progress.candidatesDone + '/' + d.progress.candidatesTotal + ' bots tested' : '') +
+    (demo ? ' · DEMO data' : '');
+  const mode = (d.bot && d.bot.mode) || '—';
+  const modeEl = card.el.querySelector('.mode');
+  modeEl.textContent = mode; modeEl.className = 'mode ' + mode;
+  card.el.querySelectorAll('.key').forEach(el =>
+    el.classList.toggle('on', !!(d.bot && d.bot.keys && d.bot.keys[el.dataset.k])));
+  const avg = (d.best && d.best.avg) || {};
+  const set = (s, v) => { card.el.querySelector('[data-s="' + s + '"]').textContent = v == null ? '–' : v; };
+  set('kills', avg.kills); set('hits', avg.hits); set('wall', avg.wallHits);
+  set('fitness', d.best ? d.best.fitness : null);
+  card.el.querySelector('.bar i').style.width =
+    Math.round(100 * (d.gen || 0) / Math.max(1, d.gens || 1)) + '%';
+  card.el.querySelector('.ago').textContent =
+    'updated ' + agoText(d.updatedAt) + (stale ? ' · stale (run band hai?)' : '');
+  draw(card, d);
+  if (openPod === i) renderDetail();
+}
+
+let openPod = null;
+const detailEl = document.getElementById('detail');
+const dCtx = document.getElementById('d-canvas').getContext('2d');
+const KEY_DEFS = [['W','W'],['A','A'],['S','S'],['D','D'],['Space','FIRE'],['Shift','DRIFT']];
+document.getElementById('d-keys').innerHTML = KEY_DEFS.map(([k,label]) =>
+  '<span class="key' + (label.length > 1 ? ' wide' : '') + '" data-k="' + k + '">' + label + '</span>').join('');
+const D_STATS = [['kills','kills'],['hits','hits'],['wallHits','wall'],['deaths','deaths'],['loot','loot'],['win','win'],['fitness','fitness']];
+document.getElementById('d-stats').innerHTML = D_STATS.map(([s,label]) =>
+  '<div><b data-s="' + s + '">–</b><span>' + label + '</span></div>').join('');
+function renderDetail() {
+  if (openPod == null) return;
+  const d = cards[openPod].data;
+  document.getElementById('d-title').textContent = 'pod ' + openPod;
+  if (!d) { drawView(dCtx, 960, 600, null); return; }
+  const demo = statusEl.textContent.includes('demo');
+  const stale = !demo && Date.now() - Date.parse(d.updatedAt) > 180000;
+  document.getElementById('d-style').textContent = d.style || '';
+  document.getElementById('d-meta').textContent =
+    (d.stage || '') + ' · gen ' + d.gen + '/' + d.gens + ' · pop ' + d.pop +
+    (d.progress ? ' · ' + d.progress.candidatesDone + '/' + d.progress.candidatesTotal + ' bots tested' : '') +
+    (demo ? ' · DEMO data' : '');
+  const mode = (d.bot && d.bot.mode) || '—';
+  const modeEl = document.getElementById('d-mode');
+  modeEl.textContent = mode; modeEl.className = 'mode ' + mode;
+  document.querySelectorAll('#d-keys .key').forEach(el =>
+    el.classList.toggle('on', !!(d.bot && d.bot.keys && d.bot.keys[el.dataset.k])));
+  const avg = (d.best && d.best.avg) || {};
+  const vals = { kills: avg.kills, hits: avg.hits, wallHits: avg.wallHits,
+    deaths: avg.deaths, loot: avg.loot, win: avg.win,
+    fitness: d.best ? d.best.fitness : null };
+  document.querySelectorAll('#d-stats [data-s]').forEach(el => {
+    const v = vals[el.dataset.s];
+    el.textContent = v == null ? '–' : v;
+  });
+  document.getElementById('d-bar').style.width =
+    Math.round(100 * (d.gen || 0) / Math.max(1, d.gens || 1)) + '%';
+  document.getElementById('d-ago').textContent =
+    'updated ' + agoText(d.updatedAt) + (stale ? ' · stale (run band hai?)' : ' · live, har 15s refresh');
+  drawView(dCtx, 960, 600, d);
+}
+function openDetail(i, pushHash) {
+  openPod = i;
+  detailEl.classList.add('open');
+  document.body.style.overflow = 'hidden';
+  if (pushHash !== false && location.hash !== '#pod=' + i) location.hash = 'pod=' + i;
+  renderDetail();
+  document.getElementById('back').focus();
+}
+function closeDetail(pushHash) {
+  openPod = null;
+  detailEl.classList.remove('open');
+  document.body.style.overflow = '';
+  if (pushHash !== false && location.hash) history.pushState(null, '', location.pathname + location.search);
+}
+cards.forEach((c, i) => {
+  c.el.addEventListener('click', () => openDetail(i));
+  c.el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(i); } });
+});
+document.getElementById('back').addEventListener('click', () => closeDetail());
+detailEl.addEventListener('click', e => { if (e.target === detailEl) closeDetail(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && openPod != null) closeDetail(); });
+function syncFromHash() {
+  const m = location.hash.match(/^#pod=(\d+)$/);
+  if (m && +m[1] < PODS) openDetail(+m[1], false);
+  else if (openPod != null) closeDetail(false);
+}
+window.addEventListener('hashchange', syncFromHash);
+
+async function poll() {
+  const demoForced = new URLSearchParams(location.search).has('demo');
+  if (demoForced && SAMPLE) {
+    SAMPLE.forEach((d, i) => render(i, d, true));
+    statusEl.textContent = 'demo data — asli run chalega to yahi page live ho jayega';
+    liveDot.className = 'dot';
+    return;
+  }
+  let ok = 0, fresh = 0;
+  await Promise.all(cards.map(async (_, i) => {
+    try {
+      const r = await fetch(RAW + 'shard-' + i + '.json?t=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) throw new Error(r.status);
+      const d = await r.json();
+      ok++;
+      if (Date.now() - Date.parse(d.updatedAt) < 180000) fresh++;
+      render(i, d, false);
+    } catch (e) { /* pod offline / branch not created yet */ }
+  }));
+  if (ok === 0 && SAMPLE) {
+    SAMPLE.forEach((d, i) => render(i, d, true));
+    statusEl.textContent = 'abhi koi run live nahi hai — demo data dikha raha hu, run start hote hi ye page khud live ho jayega';
+    liveDot.className = 'dot';
+  } else {
+    statusEl.textContent = fresh > 0
+      ? fresh + '/20 pods live · har 15s me refresh · data ~20-60s purana ho sakta hai'
+      : ok + '/20 pods ka purana data mila · abhi run live nahi lag raha';
+    liveDot.className = 'dot' + (fresh > 0 ? ' on' : '');
+  }
+}
+cards.forEach((c, i) => draw(c, null));
+syncFromHash();
+poll();
+setInterval(poll, 15000);
+setInterval(() => { cards.forEach((c, i) => { if (c.data) render(i, c.data, !!SAMPLE && statusEl.textContent.includes('demo')); }); renderDetail(); }, 5000);
+</script>
+</body>
+</html>

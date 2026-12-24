@@ -1,0 +1,147 @@
+{
+  "champion": "shard-1",
+  "beatsBaked": true,
+  "validationSeeds": 128,
+  "seedBase": 9200000,
+  "matchSeconds": 90,
+  "shards": 4,
+  "candidateGenerations": 640,
+  "trainingMatches": 5120,
+  "genome": {
+    "leadK": 0.0763,
+    "steerLead": 0.0443,
+    "fireWindow": 0.02,
+    "fireWindowClose": 0.0233,
+    "fireYMin": 0.2462,
+    "fireYMax": 0.6992,
+    "wallThreshold": 0.8153,
+    "driftHunt": true,
+    "brakeClose": false,
+    "fireSettled": true,
+    "lastChargeClose": false,
+    "strafeFlee": false,
+    "fleeHp": 0.2398,
+    "avoidDist": 0.6308,
+    "wHunt": 4.502,
+    "wLoot": 1.6057,
+    "wFlee": -0.2016,
+    "wAvoid": 0.8158,
+    "wDanger": 0.3653,
+    "finishBias": 0,
+    "wallSoft": 0.809,
+    "wallReverse": 1,
+    "steerDeadband": 0.028,
+    "huntFarPenalty": 0.5649,
+    "maxFireVx": 2.4703
+  },
+  "fitness": 0.275,
+  "avg": {
+    "kills": 0.344,
+    "deaths": 1.414,
+    "loot": 4.984,
+    "wallHits": 36.633,
+    "shots": 9.211,
+    "hits": 2.102,
+    "win": 0,
+    "top2": 0.258,
+    "survival": 85.796,
+    "spinEvents": 7.648
+  },
+  "baked": {
+    "fitness": -0.024,
+    "avg": {
+      "kills": 0.352,
+      "deaths": 1.445,
+      "loot": 5,
+      "wallHits": 38.297,
+      "shots": 9.141,
+      "hits": 1.867,
+      "win": 0.023,
+      "top2": 0.305,
+      "survival": 85.83,
+      "spinEvents": 7.617
+    }
+  },
+  "ranking": [
+    {
+      "name": "shard-1",
+      "fitness": 0.275,
+      "avg": {
+        "kills": 0.344,
+        "deaths": 1.414,
+        "loot": 4.984,
+        "wallHits": 36.633,
+        "shots": 9.211,
+        "hits": 2.102,
+        "win": 0,
+        "top2": 0.258,
+        "survival": 85.796,
+        "spinEvents": 7.648
+      }
+    },
+    {
+      "name": "baked-v0.8.3",
+      "fitness": -0.024,
+      "avg": {
+        "kills": 0.352,
+        "deaths": 1.445,
+        "loot": 5,
+        "wallHits": 38.297,
+        "shots": 9.141,
+        "hits": 1.867,
+        "win": 0.023,
+        "top2": 0.305,
+        "survival": 85.83,
+        "spinEvents": 7.617
+      }
+    },
+    {
+      "name": "shard-2",
+      "fitness": -0.024,
+      "avg": {
+        "kills": 0.352,
+        "deaths": 1.445,
+        "loot": 5,
+        "wallHits": 38.297,
+        "shots": 9.141,
+        "hits": 1.867,
+        "win": 0.023,
+        "top2": 0.305,
+        "survival": 85.83,
+        "spinEvents": 7.617
+      }
+    },
+    {
+      "name": "shard-3",
+      "fitness": -0.555,
+      "avg": {
+        "kills": 0.289,
+        "deaths": 1.391,
+        "loot": 4.828,
+        "wallHits": 35.516,
+        "shots": 8.766,
+        "hits": 1.758,
+        "win": 0.016,
+        "top2": 0.281,
+        "survival": 85.914,
+        "spinEvents": 8.383
+      }
+    },
+    {
+      "name": "shard-0",
+      "fitness": -0.752,
+      "avg": {
+        "kills": 0.313,
+        "deaths": 1.477,
+        "loot": 4.305,
+        "wallHits": 38.414,
+        "shots": 7.734,
+        "hits": 1.656,
+        "win": 0.016,
+        "top2": 0.281,
+        "survival": 85.657,
+        "spinEvents": 7.227
+      }
+    }
+  ]
+}

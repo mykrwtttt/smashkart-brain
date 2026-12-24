@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmashKart Spectator Replay</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+         background:#14101f; color:#f2eefc; }
+  header { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center;
+           padding:10px 16px; background:#1e1833; border-bottom:2px solid #6d4fc2; }
+  header h1 { font-size:18px; margin:0; }
+  .badge { background:#c22e4a; color:#fff; font-size:11px; font-weight:700;
+           padding:2px 8px; border-radius:999px; letter-spacing:.06em; }
+  .meta { font-size:13px; color:#c9bff0; }
+  main { display:flex; flex-wrap:wrap; gap:12px; padding:12px; justify-content:center; }
+  #stage { flex:1 1 640px; max-width:980px; }
+  canvas { width:100%; height:auto; display:block; border-radius:10px;
+           border:2px solid #6d4fc2; background:#2a2440; }
+  #controls { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
+  button, select { background:#332a55; color:#fff; border:1px solid #6d4fc2;
+                   border-radius:8px; padding:7px 12px; font-size:14px; cursor:pointer; }
+  button:hover, select:hover { background:#443a6e; }
+  #scrub { flex:1 1 180px; accent-color:#ffb020; }
+  #clock { font-variant-numeric:tabular-nums; font-size:14px; min-width:86px; }
+  aside { flex:0 1 300px; min-width:250px; }
+  .card { background:#1e1833; border:1px solid #453a6e; border-radius:10px;
+          padding:10px 12px; margin-bottom:12px; }
+  .card h2 { font-size:14px; margin:0 0 8px; color:#ffb020; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td, th { padding:4px 2px; text-align:left; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .dot { display:inline-block; width:11px; height:11px; border-radius:50%;
+         margin-right:6px; vertical-align:-1px; border:1px solid #0008; }
+  tr.champ td { font-weight:700; color:#ffd76a; }
+  #feed { list-style:none; margin:0; padding:0; font-size:13.5px; max-height:320px; overflow:auto; }
+  #feed li { padding:4px 0; border-bottom:1px solid #332a55; color:#8f84b8; }
+  #feed li.on { color:#f2eefc; }
+  #feed .ft { color:#ffb020; font-variant-numeric:tabular-nums; margin-right:6px; }
+  .note { font-size:12.5px; color:#a99ad6; line-height:1.45; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🏟 Private Lobby — Spectating</h1>
+  <span class="badge">REPLAY</span>
+  <span class="meta" id="meta">loading…</span>
+</header>
+<main>
+  <div id="stage">
+    <canvas id="cv" width="1100" height="760"></canvas>
+    <div id="controls">
+      <button id="playBtn">⏸ Pause</button>
+      <button id="restartBtn">↺ Restart</button>
+      <input id="scrub" type="range" min="0" max="1000" value="0">
+      <span id="clock">0.0s / 0s</span>
+      <select id="speed" title="Playback speed">
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+        <option value="4">4×</option>
+      </select>
+      <button id="camBtn">🎥 Camera: whole arena</button>
+    </div>
+    <p class="note">Host view of a recorded simulator match (champion bot vs 5 arena bots).
+    GitHub Actions runners have no live screen to spectate, so training runs upload this
+    replay after the match — same lobby feeling, just not live. Space = play/pause, ←/→ = scrub.</p>
+  </div>
+  <aside>
+    <div class="card"><h2>🏆 Scoreboard</h2><table>
+      <thead><tr><th>Kart</th><th class="num">Kills</th><th class="num">Deaths</th></tr></thead>
+      <tbody id="score"></tbody></table></div>
+    <div class="card"><h2>💥 Kill feed</h2><ul id="feed"></ul></div>
+  </aside>
+</main>
+<script>
+'use strict';
+const EMBEDDED_REPLAY = /*__REPLAY__*/null;
+let R = EMBEDDED_REPLAY;
+const $ = (id) => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+let t = 0, playing = true, speed = 1, follow = false, lastNow = null;
+
+async function load() {
+  if (!R) { // GitHub Pages / artifact folder: replay.json sits next to this file
+    const res = await fetch('replay.json');
+    R = await res.json();
+  }
+  const m = R.meta || {};
+  $('meta').textContent =
+    `${m.title || 'Champion match'} · seed ${m.seed} · ${m.seconds}s` +
+    (m.champion && m.champion.island != null ? ` · island ${m.champion.island}` : '') +
+    (m.champion && m.champion.style ? ` · ${m.champion.style} style` : '') +
+    (m.recordedAt ? ` · ${m.recordedAt.slice(0, 10)}` : '');
+  $('feed').innerHTML = (R.feed || []).map((f, i) =>
+    `<li data-t="${f.t}"><span class="ft">${f.t.toFixed(1)}s</span>${f.text}</li>`).join('')
+    || '<li>No kills this match 😭</li>';
+  requestAnimationFrame(tick);
+}
+function frameAt(time) {
+  const fr = R.frames, dt = R.meta.frameDt || 0.1;
+  const i = Math.min(fr.length - 1, Math.max(0, Math.floor(time / dt)));
+  const a = fr[i], b = fr[Math.min(fr.length - 1, i + 1)];
+  const f = Math.min(1, Math.max(0, (time - a[0]) / dt));
+  return { a, b, f };
+}
+const lerp = (x, y, f) => x + (y - x) * f;
+function lerpAngle(x, y, f) {
+  let d = y - x;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return x + d * f;
+}
+function draw(time) {
+  const { a, b, f } = frameAt(time);
+  const W = R.arena.w, H = R.arena.h;
+  // camera: whole arena, or zoomed follow on the champion (kart 0)
+  let scale = Math.min(cv.width / W, cv.height / H), ox = (cv.width - W * scale) / 2, oy = (cv.height - H * scale) / 2;
+  if (follow) {
+    const cx = lerp(a[1][0][0], b[1][0][0], f), cy = lerp(a[1][0][1], b[1][0][1], f);
+    scale = Math.min(cv.width / 46, cv.height / 34);
+    ox = cv.width / 2 - cx * scale; oy = cv.height / 2 - cy * scale;
+  }
+  const X = (x) => ox + x * scale, Y = (y) => oy + y * scale;
+  ctx.fillStyle = '#241d3d'; ctx.fillRect(0, 0, cv.width, cv.height);
+  // checker floor
+  for (let gy = 0; gy < H / 6; gy++) for (let gx = 0; gx < W / 6; gx++) {
+    ctx.fillStyle = (gx + gy) % 2 ? '#3d4666' : '#465173';
+    ctx.fillRect(X(gx * 6), Y(gy * 6), 6 * scale + 1, 6 * scale + 1);
+  }
+  // walls / obstacles
+  ctx.fillStyle = '#7a52b8';
+  for (const o of R.arena.obstacles) ctx.fillRect(X(o.x), Y(o.y), o.w * scale, o.h * scale);
+  ctx.strokeStyle = '#9a72d8'; ctx.lineWidth = Math.max(3, scale * 0.5);
+  ctx.strokeRect(X(0), Y(0), W * scale, H * scale);
+  // loot boxes (red + yellow ?)
+  a[2].forEach((box, i) => {
+    if (!box[2]) return;
+    const x = X(box[0]), y = Y(box[1]), s = Math.max(9, 2.6 * scale);
+    ctx.fillStyle = '#de2a24'; ctx.fillRect(x - s / 2, y - s / 2, s, s);
+    ctx.fillStyle = '#f8d02a'; ctx.font = `bold ${s * 0.85}px system-ui`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('?', x, y + 1);
+  });
+  // projectiles
+  for (const p of a[3]) {
+    ctx.fillStyle = p[2] ? '#ffd76a' : '#ff9a5a';
+    ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), Math.max(2.5, 0.55 * scale), 0, 7); ctx.fill();
+  }
+  // karts
+  R.karts.forEach((kart, i) => {
+    const ka = a[1][i], kb = b[1][i];
+    if (ka[5]) return; // respawning
+    const x = X(lerp(ka[0], kb[0], f)), y = Y(lerp(ka[1], kb[1], f));
+    const ang = lerpAngle(ka[2], kb[2], f), s = Math.max(10, 2.5 * scale);
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+    ctx.fillStyle = kart.color;
+    ctx.beginPath(); ctx.roundRect(-s * 0.75, -s * 0.5, s * 1.5, s, s * 0.32); ctx.fill();
+    ctx.fillStyle = '#f5e1be';
+    ctx.beginPath(); ctx.arc(s * 0.08, 0, s * 0.34, 0, 7); ctx.fill();
+    ctx.fillStyle = '#222';
+    [[-0.5,-0.55],[0.5,-0.55],[-0.5,0.55],[0.5,0.55]].forEach(([wx, wy]) =>
+      ctx.fillRect(wx * s - s * 0.14, wy * s - s * 0.1, s * 0.28, s * 0.2));
+    if (kart.isChampion) { ctx.strokeStyle = '#ffd76a'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(0, 0, s * 1.05, 0, 7); ctx.stroke(); }
+    ctx.restore();
+    // nameplate + health pips + weapon charges
+    ctx.font = `600 ${Math.max(11, scale * 1.35)}px system-ui`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    ctx.fillStyle = '#000a'; ctx.fillText(kart.name, x + 1, y - s * 0.95 + 1);
+    ctx.fillStyle = kart.isChampion ? '#ffd76a' : '#fff';
+    ctx.fillText((kart.isChampion ? '⭐ ' : '') + kart.name, x, y - s * 0.95);
+    for (let h = 0; h < 3; h++) {
+      ctx.fillStyle = h < ka[3] ? '#51d88a' : '#555';
+      ctx.fillRect(x - 13 + h * 10, y + s * 0.72, 8, 4);
+    }
+    if (ka[4] > 0) { ctx.font = `${Math.max(10, scale * 1.2)}px system-ui`;
+      ctx.textBaseline = 'top'; ctx.fillText('🔫'.repeat(Math.min(3, ka[4])), x, y + s * 0.95); }
+  });
+  // scoreboard (from frame kills/deaths, sorted live)
+  const rows = R.karts.map((k, i) => ({ k, kills: a[4][i], deaths: a[5][i] }))
+    .sort((p, q) => q.kills - p.kills || p.deaths - q.deaths);
+  $('score').innerHTML = rows.map(({ k, kills, deaths }) =>
+    `<tr class="${k.isChampion ? 'champ' : ''}"><td><span class="dot" style="background:${k.color}"></span>${k.name}</td>` +
+    `<td class="num">${kills}</td><td class="num">${deaths}</td></tr>`).join('');
+  document.querySelectorAll('#feed li').forEach((li) =>
+    li.classList.toggle('on', +li.dataset.t <= time));
+  $('clock').textContent = `${time.toFixed(1)}s / ${R.meta.seconds}s`;
+  if (document.activeElement !== $('scrub'))
+    $('scrub').value = Math.round(time / R.meta.seconds * 1000);
+}
+function tick(now) {
+  if (lastNow != null && playing) {
+    t += (now - lastNow) / 1000 * speed;
+    if (t >= R.meta.seconds) { t = R.meta.seconds; playing = false; $('playBtn').textContent = '▶ Play'; }
+  }
+  lastNow = now;
+  draw(t);
+  requestAnimationFrame(tick);
+}
+$('playBtn').onclick = () => { playing = !playing;
+  if (t >= R.meta.seconds && playing) t = 0;
+  $('playBtn').textContent = playing ? '⏸ Pause' : '▶ Play'; };
+$('restartBtn').onclick = () => { t = 0; playing = true; $('playBtn').textContent = '⏸ Pause'; };
+$('scrub').oninput = (e) => { t = e.target.value / 1000 * R.meta.seconds; };
+$('speed').onchange = (e) => { speed = +e.target.value; };
+$('camBtn').onclick = () => { follow = !follow;
+  $('camBtn').textContent = follow ? '🎥 Camera: follow ⭐ champion' : '🎥 Camera: whole arena'; };
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Space') { e.preventDefault(); $('playBtn').click(); }
+  if (e.code === 'ArrowRight') t = Math.min(R.meta.seconds, t + 2);
+  if (e.code === 'ArrowLeft') t = Math.max(0, t - 2);
+});
+load().catch((e) => { $('meta').textContent = 'replay load fail: ' + e.message; });
+</script>
+</body>
+</html>

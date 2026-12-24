@@ -1,0 +1,74 @@
+{
+  "action": {
+    "default_icon": "icons/icon128.png",
+    "default_title": "SmashKart Brain \u2014 open side panel"
+  },
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "content_scripts": [
+    {
+      "js": [
+        "src/perception.js",
+        "src/page-hook.js"
+      ],
+      "matches": [
+        "https://smashkarts.io/*",
+        "https://*.smashkarts.io/*"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    },
+    {
+      "js": [
+        "src/perception.js",
+        "src/tracker.js",
+        "src/navigator.js",
+        "src/hunter.js",
+        "src/nn.js",
+        "src/genome.js",
+        "src/driving-data.js",
+        "src/watchdog.js",
+        "src/always-learn.js",
+        "src/spectator.js",
+        "src/keygate.js",
+        "src/autostart.js",
+        "src/content.js"
+      ],
+      "matches": [
+        "https://smashkarts.io/*",
+        "https://*.smashkarts.io/*"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "description": "A tiny neural net that learns Smash Karts by playing, failing, and remembering. Click the icon for the side panel.",
+  "host_permissions": [
+    "https://smashkarts.io/*",
+    "https://*.smashkarts.io/*"
+  ],
+  "icons": {
+    "128": "icons/icon128.png"
+  },
+  "manifest_version": 3,
+  "name": "SmashKart Brain",
+  "permissions": [
+    "storage",
+    "sidePanel"
+  ],
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "version": "0.8.9",
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "default-brain.json"
+      ],
+      "matches": [
+        "https://smashkarts.io/*",
+        "https://*.smashkarts.io/*"
+      ]
+    }
+  ]
+}
